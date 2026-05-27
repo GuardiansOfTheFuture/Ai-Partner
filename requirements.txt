@@ -17,3 +17,5 @@ python-docx>=1.2
 python-multipart>=0.0.29
 aiofiles>=25.1
 httpx>=0.28
+fpdf2>=2.8
+trafilatura>=1.12
