@@ -9,12 +9,20 @@ services:
       HOST: "0.0.0.0"
       PORT: "80"
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
+      REDIS_URL: redis://redis:6379/0
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-86400}
+      CHAT_PER_MINUTE: ${CHAT_PER_MINUTE:-30}
+      LLM_PRICE_MODEL: ${LLM_PRICE_MODEL:-}
+      LLM_INPUT_CNY_PER_MILLION: ${LLM_INPUT_CNY_PER_MILLION:-}
+      LLM_OUTPUT_CNY_PER_MILLION: ${LLM_OUTPUT_CNY_PER_MILLION:-}
       MYSQL_HOST: mysql
       MYSQL_PORT: "3306"
       MYSQL_USER: root
       MYSQL_PASSWORD: root123
       MYSQL_DATABASE: ai_girlfriend
       DEBUG: "false"
+      WX_APPID: ${WX_APPID:-}
+      WX_SECRET: ${WX_SECRET:-}
       # 管理后台口令：部署前在宿主机环境或 .env 中设置强口令，未设置时拒绝登录
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
@@ -23,8 +31,20 @@ services:
       - ./data/audio:/app/data/audio
       - ./data/uploads:/app/data/uploads
     depends_on:
+      redis:
+        condition: service_healthy
       mysql:
         condition: service_healthy
+    restart: always
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     restart: always
 
   mysql:

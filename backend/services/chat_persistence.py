@@ -5,7 +5,8 @@ Author: ch
 
 import uuid
 import logging
-from sqlalchemy import select, func
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models import UserModel, ConversationModel, MessageModel
 from backend.models import get_character_async
@@ -15,12 +16,22 @@ logger = logging.getLogger(__name__)
 
 async def ensure_user(openid: str, db: AsyncSession) -> UserModel:
     """确保用户存在，不存在则创建"""
-    result = await db.execute(select(UserModel).where(UserModel.openid == openid))
+    if not openid:
+        raise ValueError("缺少微信用户标识")
+    query = select(UserModel).where(UserModel.openid.collate("utf8mb4_bin") == openid)
+    result = await db.execute(query)
     user = result.scalar_one_or_none()
     if not user:
         user = UserModel(id=f"usr_{uuid.uuid4().hex[:12]}", openid=openid)
         db.add(user)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            # A concurrent first request may have inserted this account.
+            await db.rollback()
+            user = (await db.execute(query)).scalar_one_or_none()
+            if user is None:
+                raise
     return user
 
 
@@ -76,7 +87,7 @@ async def get_messages(conv_id: str, db: AsyncSession) -> list[dict]:
     result = await db.execute(
         select(MessageModel)
         .where(MessageModel.conversation_id == conv_id)
-        .order_by(MessageModel.created_at.asc())
+        .order_by(MessageModel.created_at.asc(), MessageModel.id.asc())
     )
     msgs = result.scalars().all()
     return [

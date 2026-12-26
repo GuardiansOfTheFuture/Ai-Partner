@@ -8,7 +8,7 @@ class UserModel(Base):
     __tablename__ = "users"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
-    openid: Mapped[str] = mapped_column(String(64), nullable=True)
+    openid: Mapped[str] = mapped_column(String(64, collation="utf8mb4_bin"), unique=True, nullable=True)
     nickname: Mapped[str] = mapped_column(String(100), nullable=True)
     avatar_url: Mapped[str] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

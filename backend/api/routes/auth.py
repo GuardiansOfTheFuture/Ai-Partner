@@ -6,8 +6,7 @@ Author: ch
 开发阶段没有真实 AppID 时，用设备标识模拟登录
 """
 
-import hashlib
-import secrets
+from backend.services.access import AccessStore
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -15,8 +14,7 @@ from backend.config import settings
 
 router = APIRouter(prefix="/api/v1/auth", tags=["认证"])
 
-# 内存 token 存储（接 MySQL 后迁移到数据库）
-_tokens: dict[str, str] = {}  # token → openid
+access = AccessStore(settings.redis_url, settings.session_ttl, settings.chat_per_minute)
 
 
 class LoginRequest(BaseModel):
@@ -39,62 +37,66 @@ async def wx_login(req: LoginRequest):
     """
     微信登录 — 用 code 换 openid
 
-    生产环境: 调用微信 API
-    开发环境: code 为空时走模拟登录
+    仅使用微信登录凭证。开发测试单独使用 dev-login 接口。
     """
-    openid = ""
-
-    if settings.debug and req.code.startswith("dev-"):
-        # 开发模式：直接取 device_id 到 openid
-        openid = req.code.replace("dev-", "")
-    else:
-        # 生产模式：调微信接口换 openid
-        # TODO: 填入真实 AppID 和 AppSecret
-        openid = await _code_to_openid(req.code)
+    openid = await _code_to_openid(req.code)
 
     if not openid:
         raise HTTPException(status_code=400, detail="登录失败，无效的 code")
 
-    # 检查是否新用户
-    is_new = openid not in _tokens.values()
+    return await _issue(openid)
 
-    # 生成 token
-    token = secrets.token_hex(32)
-    _tokens[token] = openid
 
+async def _issue(openid):
+    try:
+        token, is_new = await access.issue(openid)
+    except Exception:
+        raise HTTPException(status_code=503, detail="登录服务暂不可用") from None
     return LoginResponse(token=token, openid=openid, is_new_user=is_new)
 
 
-def verify_token(token: str) -> bool:
-    """校验 token 是否有效"""
-    return token in _tokens
+async def resolve(token):
+    try:
+        return await access.resolve(token)
+    except Exception:
+        raise HTTPException(status_code=503, detail="认证服务暂不可用") from None
+
+
+async def check_limit(principal):
+    try:
+        allowed = await access.allowed(principal)
+    except Exception:
+        raise HTTPException(status_code=503, detail="额度服务暂不可用") from None
+    if not allowed:
+        raise HTTPException(status_code=429, detail="发送过于频繁，请一分钟后再试")
 
 
 @router.post("/dev-login", response_model=LoginResponse)
 async def dev_login(req: DevLoginRequest):
     """开发模式登录 — 不经过微信，直接用设备 ID"""
+    if not settings.debug:
+        raise HTTPException(status_code=404, detail="开发登录已关闭")
     openid = f"dev_{req.device_id}"
-    is_new = openid not in _tokens.values()
-    token = secrets.token_hex(32)
-    _tokens[token] = openid
-    return LoginResponse(token=token, openid=openid, is_new_user=is_new)
+    return await _issue(openid)
 
 
 async def _code_to_openid(code: str) -> str:
     """调微信 jscode2session 接口换 openid"""
-    # TODO: 替换为真实 AppID 和 AppSecret
-    appid = settings.wx_appid or "wx0000000000000000"
-    secret = settings.wx_secret or "00000000000000000000000000000000"
-
-    async with httpx.AsyncClient() as client:
-        resp = await client.get(
-            "https://api.weixin.qq.com/sns/jscode2session",
-            params={
-                "appid": appid,
-                "secret": secret,
-                "js_code": code,
-                "grant_type": "authorization_code",
-            },
-        )
-        data = resp.json()
-        return data.get("openid", "")
+    if not settings.wx_appid or not settings.wx_secret:
+        raise HTTPException(status_code=503, detail="服务端未配置微信登录")
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                "https://api.weixin.qq.com/sns/jscode2session",
+                params={
+                    "appid": settings.wx_appid,
+                    "secret": settings.wx_secret,
+                    "js_code": code,
+                    "grant_type": "authorization_code",
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=502, detail="微信登录服务暂不可用") from None
+    return data.get("openid", "") if isinstance(data, dict) else ""

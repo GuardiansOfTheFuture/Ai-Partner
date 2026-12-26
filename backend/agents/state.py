@@ -6,7 +6,7 @@ AgentState 是所有 Agent 之间传递数据的唯一载体。
 每个 Agent 节点读取 state，修改后返回新 state。
 """
 
-from typing import TypedDict, Annotated, Sequence
+from typing import TypedDict, Annotated, Sequence, NotRequired
 from langchain_core.messages import BaseMessage
 import operator
 
@@ -24,6 +24,7 @@ class AgentState(TypedDict):
     intent: str                          # 用户意图:  倾诉/求助/闲聊/撒娇
 
     # ── 记忆层 ──
+    saved_preferences: NotRequired[str]  # 经服务端鉴权的显式偏好，独立于短期画像
     user_profile: str                    # 用户画像摘要: 喜欢什么/重要日子/说过的事
 
     # ── 人设层 ──

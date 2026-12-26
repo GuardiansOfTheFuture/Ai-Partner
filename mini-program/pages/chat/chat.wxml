@@ -39,7 +39,7 @@
     <view wx:if="{{messages.length === 0}}" class="empty-state">
       <view class="empty-icon">🌸</view>
       <view class="empty-title">嗨，我是{{aiName}}</view>
-      <view class="empty-desc">今天过得怎么样？和我说说吧</view>
+      <view class="empty-desc">发送 /记忆 查看偏好，或试试 /记住 回复风格=简洁</view>
     </view>
   </scroll-view>
 
