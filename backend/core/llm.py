@@ -23,6 +23,7 @@ from langchain_community.chat_models.tongyi import ChatTongyi
 from langchain_core.language_models import BaseChatModel
 
 from backend.config import settings
+from backend.services.usage import UsageLogger
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ def get_llm(
         model=model,
         temperature=temperature,
         streaming=streaming,
+        callbacks=[UsageLogger(model)],
         dashscope_api_key=settings.dashscope_api_key,
     )
 

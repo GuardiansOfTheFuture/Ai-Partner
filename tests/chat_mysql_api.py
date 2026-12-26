@@ -49,6 +49,7 @@ class ChatApiTest(unittest.TestCase):
                     await db.execute(text(f"DELETE FROM conversations WHERE user_id IN ({users})"), params)
                     await db.execute(text("DELETE FROM users WHERE openid IN (:a, :b)"), params)
                 await engine.dispose()
+                await auth.access.close()
 
         # Only replace remote providers and the session factory; ORM, storage and routing are real.
         self.enterContext(patch.dict(sys.modules, {
@@ -56,12 +57,13 @@ class ChatApiTest(unittest.TestCase):
             "backend.db.database": SimpleNamespace(async_session=sessions),
         }))
         self.enterContext(patch.object(auth.settings, "debug", False))
-        self.enterContext(patch.dict(auth._tokens, clear=True))
         exchange = AsyncMock(side_effect=lambda code: {
             "a1": self.alice, "a2": self.alice, "b": self.bob
         }.get(code, ""))
         self.enterContext(patch.object(auth, "_code_to_openid", exchange))
-        from backend.api.routes import gf_ws, girlfriend
+        from importlib import import_module
+        gf_ws = import_module("backend.api.routes.gf_ws")
+        girlfriend = import_module("backend.api.routes.girlfriend")
         app = FastAPI(lifespan=lifespan)
         for module in (auth, gf_ws, girlfriend):
             app.include_router(module.router)
@@ -111,3 +113,13 @@ class ChatApiTest(unittest.TestCase):
         response = self.client.get(url, headers={"Authorization": "Bearer " + renewed})
         self.assertEqual([r["content"] for r in response.json()["messages"]],
                          ["你好", "已收到", "再见", "已收到"])
+
+    def test_quota_on_relogin_does_not_run_model(self):
+        self.enterContext(patch.object(auth.access, "limit", 1))
+        with self.client.websocket_connect("/ws/v1/gf/chat") as ws:
+            ws.send_json({"token": self.login("a1"), "message": "/记忆"})
+            self.assertEqual(ws.receive_json()["type"], "token")
+            self.assertEqual(ws.receive_json()["type"], "done")
+            ws.send_json({"token": self.login("a2"), "message": "限流"})
+            self.assertEqual(ws.receive_json()["code"], 429)
+        self.assertFalse(self.prompts)

@@ -80,6 +80,10 @@ class Settings(BaseSettings):
         description="上传文件大小上限(MB)",
     )
 
+    redis_url: str = Field(default="", alias="REDIS_URL")
+    session_ttl: int = Field(default=86400, ge=60, alias="SESSION_TTL_SECONDS")
+    chat_per_minute: int = Field(default=0, ge=0, alias="CHAT_PER_MINUTE")
+
     # ──────────── MySQL 数据库 ────────────
     mysql_host: str = Field(default="127.0.0.1", alias="MYSQL_HOST")
     mysql_port: int = Field(default=3306, alias="MYSQL_PORT")

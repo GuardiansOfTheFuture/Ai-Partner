@@ -11,17 +11,14 @@ ReAct 流程:
      a. LLM 生成回复
      b. 如果有 tool_calls → 执行工具 → 追加 ToolMessage → 继续
      c. 如果无 tool_calls → 最终回复，退出
-  4. 返回 final_response + voice_url（如有）
+  4. 非流式返回最终回复，流式直接转发分片，按需返回语音 URL
 """
 
-import logging
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, ToolMessage, message_chunk_to_message
 
 from backend.core.llm import get_llm
 from backend.agents.state import AgentState
 from backend.agents.tools import TOOLS, TOOL_MAP
-
-logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 5
 
@@ -61,130 +58,64 @@ def _extract_voice_url(tool_results: list[dict]) -> str:
     return ""
 
 
-async def _run_react_loop(messages: list, tool_events: list | None = None) -> tuple[str, str, list]:
-    """
-    执行 ReAct 循环。
-
-    Returns:
-        (final_response, voice_url, full_messages)
-    """
-    llm = get_llm(temperature=0.55, streaming=False)
-    llm_with_tools = llm.bind_tools(TOOLS)
-
+async def _react(messages: list, *, stream: bool):
+    """Run one model request per round, including the final reply."""
+    llm = get_llm(temperature=0.55, streaming=stream).bind_tools(TOOLS)
     tool_results = []
-
-    for round_idx in range(MAX_TOOL_ROUNDS):
-        response: AIMessage = await llm_with_tools.ainvoke(messages)
-        messages.append(response)
-
-        # 无工具调用 → 最终回复
+    for _ in range(MAX_TOOL_ROUNDS):
+        if stream:
+            combined = None
+            async for chunk in llm.astream(messages):
+                combined = chunk if combined is None else combined + chunk
+                if isinstance(chunk.content, str) and chunk.content:
+                    yield {"type": "token", "content": chunk.content}
+            if combined is None:
+                raise ValueError("模型未返回任何分片")
+            response = message_chunk_to_message(combined)
+        else:
+            response = await llm.ainvoke(messages)
+        if response.invalid_tool_calls:
+            raise ValueError("工具调用参数不完整")
         if not response.tool_calls:
-            logger.info("ReAct 完成 | rounds=%d | 无工具调用", round_idx + 1)
-            break
-
-        # 有工具调用 → 执行工具
-        logger.info("ReAct 第 %d 轮 | 工具调用: %s",
-                     round_idx + 1, [tc["name"] for tc in response.tool_calls])
-
-        for tc in response.tool_calls:
-            tool_name = tc["name"]
-            tool_args = tc["args"]
-            tool_id = tc["id"]
-
-            # 通知前端（如果需要）
-            if tool_events is not None:
-                tool_events.append({"type": "tool_call", "name": tool_name, "args": tool_args})
-
-            # 执行工具
-            tool_fn = TOOL_MAP.get(tool_name)
-            if tool_fn:
-                try:
-                    result = await tool_fn.ainvoke(tool_args)
-                except Exception as e:
-                    result = f"工具执行失败: {e}"
+            if not response.content:
+                raise ValueError("模型未生成有效回复")
+            if not stream:
+                yield {"type": "token", "content": response.content}
+            if voice := _extract_voice_url(tool_results):
+                yield {"type": "voice", "content": voice}
+            yield {"type": "done"}
+            return
+        messages.append(response)
+        for call in response.tool_calls:
+            name, args = call["name"], call["args"]
+            yield {"type": "tool_call", "name": name}
+            tool = TOOL_MAP.get(name)
+            if tool is None:
+                result = "未知工具: " + name
             else:
-                result = f"未知工具: {tool_name}"
-
-            result_str = str(result)
-            tool_results.append({"tool": tool_name, "args": tool_args, "result": result_str})
-
-            # 追加 ToolMessage
-            messages.append(ToolMessage(content=result_str, tool_call_id=tool_id))
-
-            logger.info("工具执行 | %s", tool_name)
-
-            # 通知前端
-            if tool_events is not None:
-                tool_events.append({"type": "tool_result", "name": tool_name, "result": result_str[:200]})
-    else:
-        logger.warning("ReAct 达到最大轮数 %d", MAX_TOOL_ROUNDS)
-
-    # 提取最终回复
-    final_text = messages[-1].content if messages and isinstance(messages[-1], AIMessage) else ""
-    voice_url = _extract_voice_url(tool_results)
-
-    return final_text, voice_url, messages
+                try:
+                    result = str(await tool.ainvoke(args))
+                except Exception:
+                    result = "工具执行失败"
+            tool_results.append({"tool": name, "result": result})
+            messages.append(ToolMessage(content=result, tool_call_id=call["id"]))
+            yield {"type": "tool_result", "name": name, "result": result[:200]}
+    raise RuntimeError("工具调用达到轮次上限")
 
 
 async def response_node(state: AgentState) -> dict:
-    """回应节点: ReAct 循环（非流式）"""
     messages = await _build_messages(state)
-
-    logger.info("ReAct 非流式回复")
-
-    final_text, voice_url, _ = await _run_react_loop(messages)
-
-    result = {
-        "final_response": final_text,
-        "messages": [
-            HumanMessage(content=state["user_message"]),
-            AIMessage(content=final_text),
-        ],
-    }
-    if voice_url:
-        result["voice_url"] = voice_url
-
+    result = {}
+    async for event in _react(messages, stream=False):
+        if event["type"] == "token":
+            result["final_response"] = event["content"]
+            result["messages"] = [HumanMessage(content=state["user_message"]),
+                                  AIMessage(content=event["content"])]
+        elif event["type"] == "voice":
+            result["voice_url"] = event["content"]
     return result
 
 
 async def response_stream(state: AgentState):
-    """
-    回应节点: 流式版本。
-
-    1. 运行 ReAct 循环（非流式），yield 工具事件
-    2. 工具全部完成后，llm.astream() 流式输出最终回复
-    """
-    messages = await _build_messages(state)
-
-    logger.info("ReAct 流式回复")
-
-    # 阶段 1: ReAct 循环（非流式）
-    tool_events = []
-    final_text, voice_url, messages = await _run_react_loop(messages, tool_events)
-
-    # yield 工具事件
-    for event in tool_events:
+    async for event in _react(await _build_messages(state), stream=True):
         yield event
-
-    # 阶段 2: 流式输出最终回复
-    # 如果 ReAct 循环中 LLM 已经生成了最终回复（无工具调用），
-    # 我们需要用流式 LLM 重新生成一次以获得 token-by-token 输出
-    if final_text:
-        # 使用流式 LLM 重新生成（带完整消息历史，包括工具结果）
-        llm_stream = get_llm(temperature=0.55, streaming=True)
-        llm_stream_with_tools = llm_stream.bind_tools(TOOLS)
-
-        # 移除最后一条 AIMessage（已有完整文本），让流式 LLM 重新生成
-        if messages and isinstance(messages[-1], AIMessage):
-            messages.pop()
-
-        async for token in llm_stream_with_tools.astream(messages):
-            content = token.content if hasattr(token, "content") else str(token)
-            if content:
-                yield {"type": "token", "content": content}
-
-    # yield 语音 URL（如果有）
-    if voice_url:
-        yield {"type": "voice", "content": voice_url}
-
-    yield {"type": "done"}

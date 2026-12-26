@@ -46,13 +46,13 @@ class ChatBoundaryTests(unittest.IsolatedAsyncioTestCase):
             yield NS(type="done")
 
         modules = {
-            "fastapi": NS(APIRouter=lambda: NS(websocket=lambda path: lambda f: f),
+            "fastapi": NS(HTTPException=ValueError, APIRouter=lambda: NS(websocket=lambda path: lambda f: f),
                           WebSocket=object, WebSocketDisconnect=ConnectionError),
             "langchain_core.messages": NS(AIMessage=NS, HumanMessage=NS),
             "sqlalchemy": NS(text=lambda sql: sql, select=Query()),
             "sqlalchemy.exc": NS(SQLAlchemyError=RuntimeError),
             "backend.agents.orchestrator": NS(chat_stream=generate),
-            "backend.api.routes.auth": NS(_tokens={"valid": "id"}),
+            "backend.api.routes.auth": NS(resolve=AsyncMock(side_effect=lambda t: "id" if t == "valid" else None), check_limit=AsyncMock()),
             "backend.db.database": NS(async_session=session),
             "backend.models": NS(ConversationModel=self.conv, MessageModel=Query()),
             "backend.services.chat_persistence": NS(

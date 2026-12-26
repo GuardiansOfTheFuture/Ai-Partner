@@ -6,7 +6,7 @@ Author: ch
 开发阶段没有真实 AppID 时，用设备标识模拟登录
 """
 
-import secrets
+from backend.services.access import AccessStore
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -14,8 +14,7 @@ from backend.config import settings
 
 router = APIRouter(prefix="/api/v1/auth", tags=["认证"])
 
-# 内存 token 存储（接 MySQL 后迁移到数据库）
-_tokens: dict[str, str] = {}  # token → openid
+access = AccessStore(settings.redis_url, settings.session_ttl, settings.chat_per_minute)
 
 
 class LoginRequest(BaseModel):
@@ -45,19 +44,31 @@ async def wx_login(req: LoginRequest):
     if not openid:
         raise HTTPException(status_code=400, detail="登录失败，无效的 code")
 
-    # 检查是否新用户
-    is_new = openid not in _tokens.values()
+    return await _issue(openid)
 
-    # 生成 token
-    token = secrets.token_hex(32)
-    _tokens[token] = openid
 
+async def _issue(openid):
+    try:
+        token, is_new = await access.issue(openid)
+    except Exception:
+        raise HTTPException(status_code=503, detail="登录服务暂不可用") from None
     return LoginResponse(token=token, openid=openid, is_new_user=is_new)
 
 
-def verify_token(token: str) -> bool:
-    """校验 token 是否有效"""
-    return token in _tokens
+async def resolve(token):
+    try:
+        return await access.resolve(token)
+    except Exception:
+        raise HTTPException(status_code=503, detail="认证服务暂不可用") from None
+
+
+async def check_limit(principal):
+    try:
+        allowed = await access.allowed(principal)
+    except Exception:
+        raise HTTPException(status_code=503, detail="额度服务暂不可用") from None
+    if not allowed:
+        raise HTTPException(status_code=429, detail="发送过于频繁，请一分钟后再试")
 
 
 @router.post("/dev-login", response_model=LoginResponse)
@@ -66,10 +77,7 @@ async def dev_login(req: DevLoginRequest):
     if not settings.debug:
         raise HTTPException(status_code=404, detail="开发登录已关闭")
     openid = f"dev_{req.device_id}"
-    is_new = openid not in _tokens.values()
-    token = secrets.token_hex(32)
-    _tokens[token] = openid
-    return LoginResponse(token=token, openid=openid, is_new_user=is_new)
+    return await _issue(openid)
 
 
 async def _code_to_openid(code: str) -> str:

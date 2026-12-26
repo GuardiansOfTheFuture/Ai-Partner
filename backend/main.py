@@ -31,7 +31,11 @@ async def lifespan(app: FastAPI):
     logger.info("  LLM: %s", settings.llm_model)
 
     logger.info("  http://%s:%s/redoc", settings.host, settings.port)
-    yield
+    from backend.api.routes.auth import access
+    try:
+        yield
+    finally:
+        await access.close()
     logger.info("AI 女友已休眠")
 
 

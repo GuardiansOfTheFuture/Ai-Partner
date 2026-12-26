@@ -1,13 +1,13 @@
 """Authenticated, per-turn WebSocket chat. A socket may span multiple conversations."""
 import logging
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.agents.orchestrator import chat_stream
-from backend.api.routes.auth import _tokens
+from backend.api.routes.auth import resolve, check_limit
 from backend.db.database import async_session
 from backend.models import ConversationModel, MessageModel
 from backend.services.chat_persistence import ensure_user, create_conversation, save_message
@@ -18,7 +18,7 @@ router = APIRouter()
 
 
 async def _turn(ws, req):
-    openid = _tokens.get(req.get("token")) if isinstance(req.get("token"), str) else None
+    openid = await resolve(req.get("token"))
     if not openid:
         await ws.send_json({"type": "error", "code": 401, "content": "请先登录"})
         return
@@ -31,6 +31,7 @@ async def _turn(ws, req):
         await ws.send_json({"type": "error", "content": "消息或角色格式不正确"})
         return
 
+    await check_limit("user:" + openid)
     async with async_session() as db:
         user = await ensure_user(openid, db)
         uid = user.id
@@ -96,6 +97,8 @@ async def gf_ws(ws: WebSocket):
                 if not isinstance(req, dict):
                     raise ValueError("invalid message")
                 await _turn(ws, req)
+            except HTTPException as exc:
+                await ws.send_json({"type": "error", "code": exc.status_code, "content": exc.detail})
             except WebSocketDisconnect:
                 return
             except Exception as exc:
