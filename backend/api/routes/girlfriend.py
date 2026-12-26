@@ -1,16 +1,15 @@
 """AI 女友 API"""
 import logging
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 from langchain_core.messages import HumanMessage, AIMessage
 from backend.db.database import async_session
 from backend.agents.orchestrator import chat, chat_stream, ChatResult
-from backend.models import list_characters
+from backend.models import ConversationModel, list_characters
 from backend.api.routes.auth import verify_token, _tokens
 from backend.services.chat_persistence import (
-    list_conversations, get_messages,
+    ensure_user, list_conversations, get_messages,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,7 +32,10 @@ def _to_lc(history: list[dict]) -> list:
     return msgs
 
 
-def _get_openid(token: str) -> str:
+def _get_openid(token: str, authorization: str = "") -> str:
+    if authorization:
+        scheme, _, value = authorization.partition(" ")
+        token = value.strip() if scheme.lower() == "bearer" else ""
     if not token or not verify_token(token):
         raise HTTPException(status_code=401, detail="请先登录")
     return _tokens.get(token, "")
@@ -65,24 +67,25 @@ async def send_message_stream(req: GfChatRequest):
 # ── 对话历史 ──
 
 @router.get("/conversations")
-async def get_conversations(token: str = ""):
+async def get_conversations(token: str = "", authorization: str = Header(default="")):
     """获取当前用户的对话列表"""
-    openid = _get_openid(token)
+    openid = _get_openid(token, authorization)
     async with async_session() as db:
-        from backend.services.chat_persistence import ensure_user
         user = await ensure_user(openid, db)
+        if not user.is_active:
+            raise HTTPException(status_code=403, detail="账号不可用")
         convs = await list_conversations(user.id, db)
     return {"conversations": convs}
 
 
 @router.get("/conversations/{conv_id}/messages")
-async def get_conv_messages(conv_id: str, token: str = ""):
+async def get_conv_messages(conv_id: str, token: str = "", authorization: str = Header(default="")):
     """获取指定对话的消息历史"""
-    openid = _get_openid(token)
+    openid = _get_openid(token, authorization)
     async with async_session() as db:
-        from backend.services.chat_persistence import ensure_user
-        from backend.models import ConversationModel
         user = await ensure_user(openid, db)
+        if not user.is_active:
+            raise HTTPException(status_code=403, detail="账号不可用")
         conv = await db.get(ConversationModel, conv_id)
         if not conv or conv.user_id != user.id:
             raise HTTPException(status_code=404, detail="会话不存在")

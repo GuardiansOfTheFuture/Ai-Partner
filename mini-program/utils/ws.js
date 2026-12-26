@@ -1,66 +1,75 @@
-/**
- * WebSocket — 复用连接，遵循微信并发限制
- */
+/** Each socket has at most one active turn. Never distribute a token to multiple pages. */
+let socket = null;
+let pending = null;
 
-const app = getApp();
-let ws = null;
-let pendingCallbacks = [];
+export function chatStream(message, onEvent, convId) {
+  if (pending) {
+    onEvent({ type: 'error', content: '请等上条消息完成' });
+    return () => {};
+  }
 
-function ensureConnection() {
-  if (ws && ws.readyState === 1) return;  // 已连接
-
-  ws = wx.connectSocket({
-    url: (app ? app.globalData.wsBase : 'ws://localhost:8000') + '/ws/v1/gf/chat',
+  const app = getApp();
+  const data = JSON.stringify({
+    token: app.globalData.token,
+    message,
+    character_id: wx.getStorageSync('character_id') || 'sweet',
+    conversation_id: convId || '',
   });
+  const turn = { onEvent };
+  pending = turn;
 
-  ws.onMessage((res) => {
-    try { pendingCallbacks.forEach(cb => cb(JSON.parse(res.data))); }
-    catch {}
-  });
+  function stop() {
+    if (pending !== turn) return;
+    pending = null;
+    const old = socket;
+    socket = null;
+    old?.close({});
+  }
 
-  ws.onClose(() => { ws = null; });
-}
+  function failed() {
+    if (pending !== turn) return;
+    stop();
+    onEvent({ type: 'error', content: '连接已中断，请检查会话后重试' });
+  }
 
-export function chatStream(message, chatHistory, onEvent, convId) {
-  // 注册回调（支持多个消息排队）
-  pendingCallbacks.push(onEvent);
+  function send() {
+    if (pending === turn) socket.send({ data, fail: failed });
+  }
 
-  ensureConnection();
+  if (socket?.readyState === 1) {
+    send();
+    return stop;
+  }
 
-  // 等连接就绪后发消息
-  const send = () => {
-    if (ws && ws.readyState === 1) {
-      ws.send({ data: JSON.stringify({
-        token: app ? app.globalData.token : '',
-        message,
-        chat_history: chatHistory,
-        character_id: wx.getStorageSync('character_id') || 'sweet',
-        conversation_id: convId || '',
-      })});
-    } else {
-      // 还在连接中，等 open 事件
-      const check = setInterval(() => {
-        if (ws && ws.readyState === 1) {
-          clearInterval(check);
-          ws.send({ data: JSON.stringify({
-            token: app ? app.globalData.token : '',
-            message,
-            chat_history: chatHistory,
-            character_id: wx.getStorageSync('character_id') || 'sweet',
-            conversation_id: convId || '',
-          })});
-        }
-      }, 100);
-      // 超时保护
-      setTimeout(() => clearInterval(check), 5000);
+  try {
+    const current = wx.connectSocket({
+      url: app.globalData.wsBase + '/ws/v1/gf/chat',
+      timeout: 10000,
+      complete() {},
+    });
+    socket = current;
+    current.onOpen(send);
+    current.onMessage((res) => {
+      if (socket !== current || !pending) return;
+      let event;
+      try { event = JSON.parse(res.data); }
+      catch { event = { type: 'error', content: '无法读取服务端消息' }; }
+      const { onEvent: receive } = pending;
+      if (event.type === 'done' || event.type === 'error') pending = null;
+      if (event.code === 401) app.globalData.token = '';
+      receive(event);
+    });
+    function disconnected() {
+      if (socket !== current) return;
+      socket = null;
+      const interrupted = pending;
+      pending = null;
+      interrupted?.onEvent({ type: 'error', content: '连接已中断，请检查会话后重试' });
     }
-  };
-
-  if (ws && ws.readyState === 1) { send(); }
-  else { ws.onOpen(() => send()); }
-
-  // 返回清理函数
-  return () => {
-    pendingCallbacks = pendingCallbacks.filter(cb => cb !== onEvent);
-  };
+    current.onError(disconnected);
+    current.onClose(disconnected);
+  } catch {
+    failed();
+  }
+  return stop;
 }

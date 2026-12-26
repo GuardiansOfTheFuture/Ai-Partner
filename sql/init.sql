@@ -43,7 +43,8 @@ CREATE TABLE admin_users (
 -- 4. 用户
 CREATE TABLE users (
     id          VARCHAR(32) PRIMARY KEY,
-    openid      VARCHAR(64),
+    openid      VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+    UNIQUE KEY uq_users_openid (openid),
     nickname    VARCHAR(100),
     avatar_url  VARCHAR(500),
     is_active   TINYINT(1) DEFAULT 1,

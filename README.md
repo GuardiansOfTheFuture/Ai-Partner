@@ -50,6 +50,7 @@ uv sync
 # 2. 配置 .env
 cp .env.example .env
 # 编辑 .env 填入 DASHSCOPE_API_KEY，设置 MYSQL_DATABASE=ai_girlfriend 及数据库连接信息
+# 小程序登录需在后端设置 WX_APPID 和 WX_SECRET，部署时配置 ADMIN_PASSWORD 并关闭 DEBUG
 
 # 3. MySQL 建库
 mysql -u root -p < sql/init.sql
@@ -72,6 +73,8 @@ docker-compose up -d
 
 ## 消息、偏好与检索
 
+小程序使用微信登录。后端把每次登录的临时代码换成稳定的 OpenID，同一微信账号重新打开小程序后仍能读取偏好。请把小程序的 HTTPS 和 WSS 地址指向自己的服务，并配置对应的合法域名。微信密钥只在服务端配置。开发接口生成的临时身份与微信身份相互独立，旧开发账号的对话不会自动合并。
+
 登录后，聊天页通过 WebSocket 进入服务端。每一轮都核对用户、会话和角色，短期画像取自当前会话最近 10 条服务端历史。感知和画像并行执行，再依次加载人设、检索文档、生成回复和调用工具。非流式接口走 LangGraph，流式接口使用 asyncio 并行执行同一组节点。
 
 ### 一分钟试用
@@ -86,20 +89,22 @@ docker-compose up -d
 
 偏好命令直接访问 MySQL，不调用模型，也不进入消息表。每个用户与角色组合最多 32 项，每轮按主题命中、词项匹配和更新时间挑选最多 4 项，序列化后最多 480 个字符。显式偏好可能随普通消息传给所配置的模型服务，避免保存敏感信息。删除偏好不会删除既有对话记录。匿名 HTTP 对话没有长期偏好读写能力。
 
-已有数据库只执行一次增量脚本，将下方库名改为当前配置的 `MYSQL_DATABASE`。首次运行 `sql/init.sql` 已包含新表。生产环境需要关闭调试模式，使用真实微信登录。
+新库直接使用 `sql/init.sql`。已有库先备份，按顺序各执行一次下列脚本，库名与 `MYSQL_DATABASE` 保持一致。第二个脚本为 OpenID 增加区分大小写的唯一约束。若已有完全相同的非空 OpenID，请先核对账号归属，脚本遇到重复值会报错，不会合并或删除用户。
 
 ```bash
 mysql -u root -p ai_girlfriend < sql/002_chat_preference.sql
+mysql -u root -p ai_girlfriend < sql/003_unique_openid.sql
 ```
 
 ### 候选重排与回归测试
 
 Chroma 返回最多 12 个片段。先按文本去重，在候选内用中文二元词和英文词计算 BM25 排名，再用倒数排名融合（RRF）合并向量与词项排序。上限为 3 个片段、合计 2400 字符，含文件名和分块编号。未召回的内容无法通过这一步找回。
 
-从仓库根目录运行，无需模型密钥。存储测试使用 SQLite，WebSocket 测试替换了会话和模型依赖，MySQL 行锁和在线调用需要另行联调。
+从仓库根目录运行，无需模型密钥。Python 单元测试使用 SQLite 和模拟模型，小程序测试使用 Node.js 22 和模拟微信接口。GitHub Actions 还会启动独立的 MySQL 8.0，验证并发首次登录、账号与角色隔离及 36 次并发写入下的 32 条上限。真实微信登录、在线模型和语音调用需另行联调。
 
 ```bash
 python -m unittest discover -s tests -v
+node --test tests/mini_program.test.mjs
 python -m eval.compare
 # 使用自己的已标注候选列表
 python -m eval.compare path/to/cases.json

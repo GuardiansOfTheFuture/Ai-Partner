@@ -6,7 +6,6 @@ Author: ch
 开发阶段没有真实 AppID 时，用设备标识模拟登录
 """
 
-import hashlib
 import secrets
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -39,18 +38,9 @@ async def wx_login(req: LoginRequest):
     """
     微信登录 — 用 code 换 openid
 
-    生产环境: 调用微信 API
-    开发环境: code 为空时走模拟登录
+    仅使用微信登录凭证。开发测试单独使用 dev-login 接口。
     """
-    openid = ""
-
-    if settings.debug and req.code.startswith("dev-"):
-        # 开发模式：直接取 device_id 到 openid
-        openid = req.code.replace("dev-", "")
-    else:
-        # 生产模式：调微信接口换 openid
-        # TODO: 填入真实 AppID 和 AppSecret
-        openid = await _code_to_openid(req.code)
+    openid = await _code_to_openid(req.code)
 
     if not openid:
         raise HTTPException(status_code=400, detail="登录失败，无效的 code")
@@ -84,19 +74,21 @@ async def dev_login(req: DevLoginRequest):
 
 async def _code_to_openid(code: str) -> str:
     """调微信 jscode2session 接口换 openid"""
-    # TODO: 替换为真实 AppID 和 AppSecret
-    appid = settings.wx_appid or "wx0000000000000000"
-    secret = settings.wx_secret or "00000000000000000000000000000000"
-
-    async with httpx.AsyncClient() as client:
-        resp = await client.get(
-            "https://api.weixin.qq.com/sns/jscode2session",
-            params={
-                "appid": appid,
-                "secret": secret,
-                "js_code": code,
-                "grant_type": "authorization_code",
-            },
-        )
-        data = resp.json()
-        return data.get("openid", "")
+    if not settings.wx_appid or not settings.wx_secret:
+        raise HTTPException(status_code=503, detail="服务端未配置微信登录")
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                "https://api.weixin.qq.com/sns/jscode2session",
+                params={
+                    "appid": settings.wx_appid,
+                    "secret": settings.wx_secret,
+                    "js_code": code,
+                    "grant_type": "authorization_code",
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=502, detail="微信登录服务暂不可用") from None
+    return data.get("openid", "") if isinstance(data, dict) else ""

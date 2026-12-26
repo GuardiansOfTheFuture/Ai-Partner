@@ -20,7 +20,7 @@ router = APIRouter()
 async def _turn(ws, req):
     openid = _tokens.get(req.get("token")) if isinstance(req.get("token"), str) else None
     if not openid:
-        await ws.send_json({"type": "error", "content": "请先登录"})
+        await ws.send_json({"type": "error", "code": 401, "content": "请先登录"})
         return
     cid = req.get("character_id", "sweet")
     msg = req.get("message")

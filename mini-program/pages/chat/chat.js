@@ -19,6 +19,7 @@ Page({
   },
 
   onShow() { this.loadCharacter(); },
+  onUnload() { this.cancelTurn?.(); },
 
   async loadCharacter() {
     const cid = wx.getStorageSync('character_id') || 'sweet';
@@ -26,10 +27,12 @@ Page({
     this.activeCharacter = cid;
     try {
       const data = await getCharacters();
+      if (this.activeCharacter !== cid) return;
       const chars = data.characters || [];
       const found = chars.find(c => c.id === cid) || chars[0] || {};
       this.setData({ aiAvatar: found.avatar || 'tianmei.png', aiName: found.name || '小糖' });
     } catch {
+      if (this.activeCharacter !== cid) return;
       const map = { sweet:'tianmei.png', mature:'yujie.png', pure:'qingchun.png', spicy:'lamei.png', mentor:'mentor.jpg' };
       const names = { sweet:'小糖', mature:'若琳', pure:'清禾', spicy:'辣辣', mentor:'亮亮导师' };
       this.setData({ aiAvatar: map[cid] || 'tianmei.png', aiName: names[cid] || '小糖' });
@@ -39,7 +42,7 @@ Page({
   // ── 历史 ──
   async loadHistory() {
     const app = getApp();
-    if (!app.globalData.token) return;
+    if (!await app.doLogin()) return wx.showToast({ title: '微信登录失败，请重试', icon: 'none' });
     try {
       const data = await getConversations(app.globalData.token);
       this.setData({ conversations: data.conversations || [], showHistory: true });
@@ -47,6 +50,7 @@ Page({
   },
 
   async selectConv(e) {
+    this.newConv();
     const convId = e.currentTarget.dataset.id;
     const selected = this.data.conversations.find(c => c.id === convId);
     if (selected) {
@@ -60,6 +64,7 @@ Page({
     const app = getApp();
     try {
       const data = await getConvMessages(convId, app.globalData.token);
+      if (this.data.convId !== convId || this.data.messages.length) return;
       const msgs = data.messages.map(m => ({
         id: Date.now() + Math.random(),
         role: m.role === 'user' ? 'user' : 'assistant',
@@ -71,36 +76,34 @@ Page({
   },
 
   newConv() {
-    this.setData({ messages: [], convId: '', showHistory: false });
+    this.cancelTurn?.();
+    this.cancelTurn = null;
+    this.setData({ messages: [], inputText: '', convId: '', showHistory: false, sending: false, thinking: '' });
   },
 
   // ── 发送 ──
   onInput(e) { this.setData({ inputText: e.detail.value }); },
 
-  send() {
+  async send() {
     const app = getApp();
-    if (!app.globalData.token) {
-      wx.showToast({ title: '登录中...', icon: 'none' });
-      app.globalData.loginPromise?.then(() => this.send());
+    if (!await app.doLogin()) {
+      wx.showToast({ title: '微信登录失败，请重试', icon: 'none' });
       return;
     }
 
     const text = this.data.inputText.trim();
     if (!text || this.data.sending) return;
 
-    const localOnly = /^\/(记住|记忆|忘记)/.test(text);
-    const userMsg = { localOnly, id: Date.now(), role: 'user', content: text };
+    const userMsg = { id: Date.now(), role: 'user', content: text };
     const msgs = [...this.data.messages, userMsg];
     this.setData({ messages: msgs, inputText: '', sending: true, thinking: '' });
 
-    const history = msgs.slice(0, -1).filter(m => !m.localOnly).slice(-10).map(m => ({ role: m.role, content: m.content }));
-
     const placeholderId = Date.now() + 1;
     this.setData({
-      messages: [...this.data.messages, { localOnly, id: placeholderId, role: 'assistant', content: '', voiceUrl: '' }],
+      messages: [...this.data.messages, { id: placeholderId, role: 'assistant', content: '', voiceUrl: '' }],
     });
 
-    const cleanup = chatStream(text, history, (event) => {
+    this.cancelTurn = chatStream(text, (event) => {
       const allMsgs = this.data.messages;
       const idx = allMsgs.findIndex(m => m.id === placeholderId);
 
@@ -114,11 +117,13 @@ Page({
         if (idx !== -1) { allMsgs[idx].voiceUrl = event.content; this.setData({ messages: allMsgs }, () => this.playAtIndex(idx)); }
       } else if (event.type === 'done' || event.type === 'closed') {
         this.setData({ sending: false, thinking: '' });
-        cleanup();
       } else if (event.type === 'error') {
         wx.showToast({ title: event.content, icon: 'none' });
         this.setData({ sending: false, thinking: '' });
-        cleanup();
+        if (event.code === 401) {
+          this.setData({ inputText: text, messages: allMsgs.slice(0, -2) });
+          app.doLogin();
+        }
       }
     }, this.data.convId);
   },
