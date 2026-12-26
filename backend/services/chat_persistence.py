@@ -87,7 +87,7 @@ async def get_messages(conv_id: str, db: AsyncSession) -> list[dict]:
     result = await db.execute(
         select(MessageModel)
         .where(MessageModel.conversation_id == conv_id)
-        .order_by(MessageModel.created_at.asc())
+        .order_by(MessageModel.created_at.asc(), MessageModel.id.asc())
     )
     msgs = result.scalars().all()
     return [

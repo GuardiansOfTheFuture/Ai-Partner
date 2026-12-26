@@ -100,7 +100,7 @@ mysql -u root -p ai_girlfriend < sql/003_unique_openid.sql
 
 Chroma 返回最多 12 个片段。先按文本去重，在候选内用中文二元词和英文词计算 BM25 排名，再用倒数排名融合（RRF）合并向量与词项排序。上限为 3 个片段、合计 2400 字符，含文件名和分块编号。未召回的内容无法通过这一步找回。
 
-从仓库根目录运行，无需模型密钥。Python 单元测试使用 SQLite 和模拟模型，小程序测试使用 Node.js 22 和模拟微信接口。GitHub Actions 还会启动独立的 MySQL 8.0，验证并发首次登录、账号与角色隔离及 36 次并发写入下的 32 条上限。真实微信登录、在线模型和语音调用需另行联调。
+从仓库根目录运行，无需模型密钥。Python 单元测试使用 SQLite 和模拟模型，小程序测试使用 Node.js 22 和模拟微信接口。GitHub Actions 还会启动独立的 MySQL 8.0，验证并发首次登录、账号与角色隔离及 36 次并发写入下的 32 条上限。[HTTP 和 WebSocket 集成测试](tests/chat_mysql_api.py)用两次模拟微信登录和两条独立连接验证偏好延续、遗忘与历史归属。真实微信登录、在线模型和语音调用需另行联调。
 
 ```bash
 python -m unittest discover -s tests -v
