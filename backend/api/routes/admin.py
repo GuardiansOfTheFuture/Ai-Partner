@@ -1,46 +1,65 @@
-"""管理后台 API"""
-import hashlib, secrets, os, tempfile, json
-from fastapi import APIRouter, UploadFile, File, HTTPException, Header
-from pydantic import BaseModel
+"""管理后台 API
+
+鉴权：除 /login 外所有接口都必须带登录签发的 Bearer token
+（Depends(_check)）。口令读 .env 的 ADMIN_PASSWORD，生产模式
+未配置时拒绝默认口令登录，规则见 backend/utils/admin_auth.py。
+"""
+import logging, secrets, os, tempfile
+from fastapi import APIRouter, Depends, Query, UploadFile, File, HTTPException, Header
+from pydantic import BaseModel, Field
 from sqlalchemy import select, func
+from backend.config import settings
 from backend.db.database import async_session
 from backend.models import UserModel, ConversationModel, MessageModel
 from backend.services.document_service import process_document
 from backend.core.vector_store import get_all_chunks, get_document_list, delete_by_doc_id
 from backend.models.character import _FALLBACK
+from backend.utils.admin_auth import is_authorized, verify_admin_login
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/admin", tags=["管理后台"])
 
-ADMIN_USER = "admin"
-ADMIN_PASS = hashlib.sha256("admin123".encode()).hexdigest()
 _tokens = set()
 ALLOWED_EXT = {".pdf", ".docx", ".doc", ".txt", ".md", ".markdown"}
 
 
 # ── 鉴权 ──
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 @router.post("/login")
 async def login(req: LoginRequest):
-    pwd = hashlib.sha256(req.password.encode()).hexdigest()
-    if req.username != ADMIN_USER or pwd != ADMIN_PASS:
-        raise HTTPException(status_code=401, detail="账号或密码错误")
+    result = verify_admin_login(
+        req.username, req.password,
+        configured_username=settings.admin_username,
+        configured_password=settings.admin_password,
+        debug=settings.debug,
+    )
+    if not result["ok"]:
+        raise HTTPException(status_code=result["status_code"],
+                            detail=result["error"])
+    if result["must_change_password"]:
+        logger.warning("管理员正使用开发默认口令登录，请在 .env 设置 "
+                       "ADMIN_PASSWORD 后重启（生产模式将拒绝默认口令）")
     token = secrets.token_hex(32)
     _tokens.add(token)
-    return {"token": token}
+    return {"token": token,
+            "must_change_password": result["must_change_password"]}
 
 
-def _check(authorization: str = Header(None)):
-    if not authorization or authorization.replace("Bearer ", "") not in _tokens:
-        raise HTTPException(status_code=401)
+def _check(authorization: str | None = Header(None)):
+    """所有管理接口的统一鉴权依赖：无有效 token 一律 401。"""
+    if not is_authorized(authorization, _tokens):
+        raise HTTPException(status_code=401,
+                            detail="未登录或登录已过期，请重新登录")
+    return True
 
 
 # ── 仪表盘 ──
 @router.get("/dashboard")
-async def dashboard(_auth=Header(None)):
+async def dashboard(_auth=Depends(_check)):
     async with async_session() as db:
         user_count = (await db.execute(select(func.count(UserModel.id)))).scalar()
         conv_count = (await db.execute(select(func.count(ConversationModel.id)))).scalar()
@@ -59,7 +78,7 @@ class DocumentResponse(BaseModel):
 
 
 @router.post("/documents/upload", response_model=DocumentResponse)
-async def upload_document(file: UploadFile = File(...), _auth=Header(None)):
+async def upload_document(file: UploadFile = File(...), _auth=Depends(_check)):
     if not file.filename:
         raise HTTPException(status_code=400, detail="文件名不能为空")
     ext = os.path.splitext(file.filename)[1].lower()
@@ -74,7 +93,7 @@ async def upload_document(file: UploadFile = File(...), _auth=Header(None)):
 
 
 @router.get("/documents")
-async def list_docs(_auth=Header(None), page: int = 1, page_size: int = 20):
+async def list_docs(_auth=Depends(_check), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
     docs = get_document_list()
     total = len(docs)
     start = (page - 1) * page_size
@@ -82,13 +101,13 @@ async def list_docs(_auth=Header(None), page: int = 1, page_size: int = 20):
 
 
 @router.delete("/documents/{doc_id}")
-async def delete_doc(doc_id: str, _auth=Header(None)):
+async def delete_doc(doc_id: str, _auth=Depends(_check)):
     delete_by_doc_id(doc_id)
     return {"status": "deleted"}
 
 
 @router.get("/documents/{doc_id}/chunks")
-async def get_chunks(doc_id: str, _auth=Header(None)):
+async def get_chunks(doc_id: str, _auth=Depends(_check)):
     chunks = get_all_chunks()
     doc_chunks = [{"content": c["content"], "meta": c["metadata"]}
                   for c in chunks if c["metadata"].get("document_id") == doc_id]
@@ -97,7 +116,7 @@ async def get_chunks(doc_id: str, _auth=Header(None)):
 
 # ── 对话记录 ──
 @router.get("/conversations")
-async def list_conversations(_auth=Header(None), page: int = 1, page_size: int = 20):
+async def list_conversations(_auth=Depends(_check), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
     async with async_session() as db:
         total = (await db.execute(select(func.count(ConversationModel.id)))).scalar() or 0
         result = await db.execute(
@@ -118,7 +137,7 @@ async def list_conversations(_auth=Header(None), page: int = 1, page_size: int =
 
 
 @router.get("/conversations/{conv_id}/messages")
-async def get_conv_messages(conv_id: str, _auth=Header(None)):
+async def get_conv_messages(conv_id: str, _auth=Depends(_check)):
     async with async_session() as db:
         result = await db.execute(
             select(MessageModel).where(MessageModel.conversation_id == conv_id)
@@ -134,7 +153,7 @@ async def get_conv_messages(conv_id: str, _auth=Header(None)):
 
 # ── 用户管理 ──
 @router.get("/users")
-async def list_users(_auth=Header(None), page: int = 1, page_size: int = 20):
+async def list_users(_auth=Depends(_check), page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
     async with async_session() as db:
         total = (await db.execute(select(func.count(UserModel.id)))).scalar() or 0
         result = await db.execute(
@@ -155,7 +174,7 @@ class UserUpdate(BaseModel):
 
 
 @router.put("/users/{user_id}")
-async def update_user(user_id: str, data: UserUpdate, _auth=Header(None)):
+async def update_user(user_id: str, data: UserUpdate, _auth=Depends(_check)):
     async with async_session() as db:
         user = await db.get(UserModel, user_id)
         if not user:
@@ -167,7 +186,7 @@ async def update_user(user_id: str, data: UserUpdate, _auth=Header(None)):
 
 # ── 系统配置 ──
 @router.get("/config")
-async def get_config(_auth=Header(None)):
+async def get_config(_auth=Depends(_check)):
     # 从 DB 读取 + 内存兜底
     configs = {
         "llm_model": "qwen-plus",
@@ -195,7 +214,7 @@ class ConfigUpdate(BaseModel):
 
 
 @router.put("/config/{key}")
-async def update_config(key: str, data: ConfigUpdate, _auth=Header(None)):
+async def update_config(key: str, data: ConfigUpdate, _auth=Depends(_check)):
     try:
         async with async_session() as db:
             from sqlalchemy import text as sqltxt

@@ -47,7 +47,7 @@
   <div class="login-box">
     <h1>AI 女友 · 管理后台</h1>
     <input id="login-user" placeholder="用户名" value="admin">
-    <input id="login-pass" type="password" placeholder="密码" value="admin123">
+    <input id="login-pass" type="password" placeholder="请输入管理员密码">
     <button class="btn-p" onclick="login()" style="width:100%;">登录</button>
   </div>
 </div>
@@ -73,9 +73,11 @@ async function login() {
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({username:document.getElementById('login-user').value,password:document.getElementById('login-pass').value})
   });
-  if(!r.ok) return alert('账号或密码错误');
-  token = (await r.json()).token;
+  if(!r.ok){ const e=await r.json().catch(()=>({})); return alert(e.detail||'账号或密码错误'); }
+  const d=await r.json();
+  token=d.token;
   localStorage.setItem('admin_token',token);
+  if(d.must_change_password) alert('提醒：当前仍在使用开发默认口令，请在 .env 设置 ADMIN_PASSWORD 后重启服务');
   showAdmin();
 }
 

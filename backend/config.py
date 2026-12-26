@@ -92,6 +92,11 @@ class Settings(BaseSettings):
     port: int = Field(default=8000, alias="PORT")
     debug: bool = Field(default=True, alias="DEBUG")
 
+    # ──────────── 管理后台 ────────────
+    # 生产环境（DEBUG=false）必须设置 ADMIN_PASSWORD，否则拒绝登录
+    admin_username: str = Field(default="admin", alias="ADMIN_USERNAME")
+    admin_password: str = Field(default="", alias="ADMIN_PASSWORD")
+
     # ──────────── 派生属性 ────────────
     @property
     def mysql_url(self) -> str:

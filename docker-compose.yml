@@ -15,6 +15,9 @@ services:
       MYSQL_PASSWORD: root123
       MYSQL_DATABASE: ai_girlfriend
       DEBUG: "false"
+      # 管理后台口令：部署前在宿主机环境或 .env 中设置强口令，未设置时拒绝登录
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     volumes:
       - ./data/chroma_db:/app/data/chroma_db
       - ./data/audio:/app/data/audio

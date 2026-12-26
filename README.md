@@ -58,7 +58,9 @@ mysql -u root -p < sql/init.sql
 uv run uvicorn backend.main:app --reload --port 8000
 
 # 5. 打开管理后台
-# http://localhost:8000/admin/  (admin / admin123)
+# http://localhost:8000/admin/
+# 管理员口令在 .env 的 ADMIN_PASSWORD 设置；开发模式未设置时可用默认口令登录并会提醒改密，
+# 生产模式（DEBUG=false）未设置将拒绝登录
 ```
 
 ## Docker 部署
