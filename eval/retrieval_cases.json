@@ -1,0 +1,14 @@
+[
+  {"query":"Redis 缓存击穿怎么办", "relevant":["a"], "candidates":[["b","数据库查询变慢时查看慢查询"],["a","Redis 缓存击穿可用互斥更新"],["c","优化索引"]]},
+  {"query":"怎么申请调休", "relevant":["p"], "candidates":[["p","加班后申请调休的入口"],["s","请假制度与说明"],["t","打卡规则"]]},
+  {"query":"晚上哪里可以借书", "relevant":["g"], "candidates":[["g","图书馆开放至二十二点"],["y","篮球馆本周开放"],["l","夜间校车"]]},
+  {"query":"SSE 超时", "relevant":["s"], "candidates":[["a","后端日志"],["b","前端请求"],["c","代理配置"],["s","SSE 超时和断连处理"]]},
+  {"query":"周末如何停车", "relevant":["car"], "candidates":[["car","车辆入口与收费办法"],["no","周末如何预约会议室"],["map","校园地图"]]},
+  {"query":"MySQL 索引", "relevant":["x","y"], "candidates":[["z","数据库的连接池"],["y","MySQL 索引设计"],["x","查询索引选择"]]},
+  {"query":"如何补办学生卡", "relevant":["id"], "candidates":[["t","校园服务"],["v","校园服务"],["s","食堂位置"],["id","学生卡补办需要证件"]]},
+  {"query":"OAuth2 redirect_uri", "relevant":["doc"], "candidates":[["doc","OAuth2 redirect_uri 的设置"],["a","连接池调优"],["b","第三方接口"]]},
+  {"query":"改期在哪里办理", "relevant":["r"], "candidates":[["a","退款政策"],["r","更改出发日期请联系客服"],["t","购票规则"]]},
+  {"query":"怎么开具发票", "relevant":["f"], "candidates":[["n","企业服务台"],["b","电子票据下载"],["f","开具发票需要订单号"]]},
+  {"query":"挂失电话", "relevant":["p"], "candidates":[["c","欢迎手册"],["a","卡务中心"],["p","丢失卡片请拨校内分机 300"],["x","快递站电话"]]},
+  {"query":"导师见面会", "relevant":["meet"], "candidates":[["y","新生指南"],["meet","导师见面会时间表"],["k","专业选课"]]}
+]

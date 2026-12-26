@@ -8,7 +8,7 @@ Author: ch
         └─ memory ─────┘
 
 LangGraph 特性展示:
-  - StateGraph: 12 字段 AgentState 在节点间流转
+  - StateGraph: AgentState 在节点间流转
   - Fan-out/Fan-in: perception 和 memory 并行执行，汇聚到 persona
   - 消息累积 Reducer: operator.add 自动合并 messages
   - ReAct 循环: response 节点内 LLM 自主决定工具调用
@@ -67,10 +67,11 @@ def build_graph():
 graph = build_graph()
 
 
-async def chat(user_message: str, chat_history: list | None = None, character_id: str = "sweet") -> ChatResult:
+async def chat(user_message: str, chat_history: list | None = None, character_id: str = "sweet", *, saved_preferences: str = "") -> ChatResult:
     """非流式对话 — 通过 LangGraph 图执行"""
     state: AgentState = {
         "user_message": user_message, "character_id": character_id,
+        "saved_preferences": saved_preferences,
         "messages": list(chat_history) if chat_history else [],
         "emotion": "", "intent": "", "user_profile": "",
         "persona_guidance": "", "retrieved_context": "",
@@ -87,7 +88,7 @@ async def chat(user_message: str, chat_history: list | None = None, character_id
     )
 
 
-async def chat_stream(user_message: str, chat_history: list | None = None, character_id: str = "sweet"):
+async def chat_stream(user_message: str, chat_history: list | None = None, character_id: str = "sweet", *, saved_preferences: str = ""):
     """
     流式对话 — 手动执行节点以支持逐 Token 输出。
 
@@ -101,6 +102,7 @@ async def chat_stream(user_message: str, chat_history: list | None = None, chara
 
     state: AgentState = {
         "user_message": user_message, "character_id": character_id,
+        "saved_preferences": saved_preferences,
         "messages": list(chat_history) if chat_history else [],
         "emotion": "", "intent": "", "user_profile": "",
         "persona_guidance": "", "retrieved_context": "",

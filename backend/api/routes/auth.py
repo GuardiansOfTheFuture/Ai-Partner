@@ -73,6 +73,8 @@ def verify_token(token: str) -> bool:
 @router.post("/dev-login", response_model=LoginResponse)
 async def dev_login(req: DevLoginRequest):
     """开发模式登录 — 不经过微信，直接用设备 ID"""
+    if not settings.debug:
+        raise HTTPException(status_code=404, detail="开发登录已关闭")
     openid = f"dev_{req.device_id}"
     is_new = openid not in _tokens.values()
     token = secrets.token_hex(32)

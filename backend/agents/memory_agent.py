@@ -1,12 +1,11 @@
 """
-记忆 Agent — 长期记忆 + 用户画像
+记忆 Agent — 短期画像
 Author: ch
 
 职责: 从对话历史中提取关键信息 → 更新用户画像
 输出: user_profile 写入 state
 
-简化版: 不依赖外部数据库，每次从最近的对话历史中提取画像。
-生产版: 存 MySQL，按 user_id 拉取累积画像。
+只分析最近的对话。独立的长期偏好由认证后的 WebSocket 层读取，不保存模型推断。
 """
 
 import logging

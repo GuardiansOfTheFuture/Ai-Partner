@@ -1,6 +1,6 @@
 # 小暖 AI 伴侣
 
-基于 LangGraph 多 Agent 架构的 AI 情感陪伴应用。微信小程序 + FastAPI 后端。
+基于 LangGraph、FastAPI 和微信小程序的对话应用，支持角色隔离的跨会话偏好、文档检索重排和工具调用。
 
 ## 功能
 
@@ -49,7 +49,7 @@ uv sync
 
 # 2. 配置 .env
 cp .env.example .env
-# 编辑 .env 填入 DASHSCOPE_API_KEY
+# 编辑 .env 填入 DASHSCOPE_API_KEY，设置 MYSQL_DATABASE=ai_girlfriend 及数据库连接信息
 
 # 3. MySQL 建库
 mysql -u root -p < sql/init.sql
@@ -70,12 +70,42 @@ export DASHSCOPE_API_KEY=sk-xxx
 docker-compose up -d
 ```
 
-## Agent 工作流
+## 消息、偏好与检索
 
+登录后，聊天页通过 WebSocket 进入服务端。每一轮都核对用户、会话和角色，短期画像取自当前会话最近 10 条服务端历史。感知和画像并行执行，再依次加载人设、检索文档、生成回复和调用工具。非流式接口走 LangGraph，流式接口使用 asyncio 并行执行同一组节点。
+
+### 一分钟试用
+
+| 在聊天页输入 | 预期结果 |
+|---|---|
+| `/记住 回复风格=先说结论` | 保存到当前账号和角色 |
+| 新建同角色对话，发送 `/记忆` | 仍能查看该条偏好 |
+| `/记住 回复风格=分三点说明` | 同一主题只保留新值 |
+| 换角色后发送 `/记忆` | 看不到上一角色的偏好 |
+| 回到原角色，发送 `/忘记 回复风格` | 删除该偏好，后续不再读取它 |
+
+偏好命令直接访问 MySQL，不调用模型，也不进入消息表。每个用户与角色组合最多 32 项，每轮按主题命中、词项匹配和更新时间挑选最多 4 项，序列化后最多 480 个字符。显式偏好可能随普通消息传给所配置的模型服务，避免保存敏感信息。删除偏好不会删除既有对话记录。匿名 HTTP 对话没有长期偏好读写能力。
+
+已有数据库只执行一次增量脚本，将下方库名改为当前配置的 `MYSQL_DATABASE`。首次运行 `sql/init.sql` 已包含新表。生产环境需要关闭调试模式，使用真实微信登录。
+
+```bash
+mysql -u root -p ai_girlfriend < sql/002_chat_preference.sql
 ```
-perception → memory → persona → knowledge → response → voice_decision
-  (情绪+意图) (画像)   (人设)    (ChromaDB)   (流式回复)   (LLM判断出声)
+
+### 候选重排与回归测试
+
+Chroma 返回最多 12 个片段。先按文本去重，在候选内用中文二元词和英文词计算 BM25 排名，再用倒数排名融合（RRF）合并向量与词项排序。上限为 3 个片段、合计 2400 字符，含文件名和分块编号。未召回的内容无法通过这一步找回。
+
+从仓库根目录运行，无需模型密钥。存储测试使用 SQLite，WebSocket 测试替换了会话和模型依赖，MySQL 行锁和在线调用需要另行联调。
+
+```bash
+python -m unittest discover -s tests -v
+python -m eval.compare
+# 使用自己的已标注候选列表
+python -m eval.compare path/to/cases.json
 ```
+
+[回放样例](eval/retrieval_cases.json)包含 12 条人工排列的候选列表。每项有查询、相关片段 ID 和按原始顺序排列的候选 ID 与文本。回放输出 Hit@1、Hit@3、MRR@3 和排名退步的样本编号。第 5、11 条展示了词面重合造成的误排。示例用于回归检查，不能据此推断实际向量召回、端到端正确率或线上延迟。
 
 ## License
 

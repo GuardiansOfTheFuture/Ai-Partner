@@ -46,7 +46,7 @@ async def perception_node(state: AgentState) -> dict:
         for m in messages[-4:]
     ) if messages else "无"
 
-    logger.info("感知 Agent 分析中 | msg=%.50s...", msg)
+    logger.info("感知 Agent 分析中")
 
     llm = get_llm(temperature=0.1)
     chain = PERCEPTION_PROMPT | llm | StrOutputParser()

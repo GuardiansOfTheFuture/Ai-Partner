@@ -78,7 +78,13 @@ async def get_conversations(token: str = ""):
 @router.get("/conversations/{conv_id}/messages")
 async def get_conv_messages(conv_id: str, token: str = ""):
     """获取指定对话的消息历史"""
-    _get_openid(token)
+    openid = _get_openid(token)
     async with async_session() as db:
+        from backend.services.chat_persistence import ensure_user
+        from backend.models import ConversationModel
+        user = await ensure_user(openid, db)
+        conv = await db.get(ConversationModel, conv_id)
+        if not conv or conv.user_id != user.id:
+            raise HTTPException(status_code=404, detail="会话不存在")
         msgs = await get_messages(conv_id, db)
     return {"messages": msgs, "conversation_id": conv_id}

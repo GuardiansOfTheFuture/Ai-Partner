@@ -22,6 +22,8 @@ Page({
 
   async loadCharacter() {
     const cid = wx.getStorageSync('character_id') || 'sweet';
+    if (this.activeCharacter && this.activeCharacter !== cid) this.newConv();
+    this.activeCharacter = cid;
     try {
       const data = await getCharacters();
       const chars = data.characters || [];
@@ -46,6 +48,11 @@ Page({
 
   async selectConv(e) {
     const convId = e.currentTarget.dataset.id;
+    const selected = this.data.conversations.find(c => c.id === convId);
+    if (selected) {
+      this.activeCharacter = selected.character_id;
+      wx.setStorageSync('character_id', selected.character_id);
+    }
     const name = e.currentTarget.dataset.name || this.data.aiName;
     const avatar = e.currentTarget.dataset.avatar || this.data.aiAvatar;
     this.setData({ showHistory: false, messages: [], convId, aiName: name, aiAvatar: avatar });
@@ -81,15 +88,16 @@ Page({
     const text = this.data.inputText.trim();
     if (!text || this.data.sending) return;
 
-    const userMsg = { id: Date.now(), role: 'user', content: text };
+    const localOnly = /^\/(记住|记忆|忘记)/.test(text);
+    const userMsg = { localOnly, id: Date.now(), role: 'user', content: text };
     const msgs = [...this.data.messages, userMsg];
     this.setData({ messages: msgs, inputText: '', sending: true, thinking: '' });
 
-    const history = msgs.slice(0, -1).map(m => ({ role: m.role, content: m.content }));
+    const history = msgs.slice(0, -1).filter(m => !m.localOnly).slice(-10).map(m => ({ role: m.role, content: m.content }));
 
     const placeholderId = Date.now() + 1;
     this.setData({
-      messages: [...this.data.messages, { id: placeholderId, role: 'assistant', content: '', voiceUrl: '' }],
+      messages: [...this.data.messages, { localOnly, id: placeholderId, role: 'assistant', content: '', voiceUrl: '' }],
     });
 
     const cleanup = chatStream(text, history, (event) => {
